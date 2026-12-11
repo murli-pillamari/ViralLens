@@ -1,11 +1,21 @@
 import { Pool, QueryResult, QueryResultRow } from 'pg';
 import { env } from '../config/env';
 
+export function shouldUsePgSsl(databaseUrl: string, nodeEnv: string): boolean {
+  if (/sslmode=disable/i.test(databaseUrl)) {
+    return false;
+  }
+  return nodeEnv === 'production' || /sslmode=require/i.test(databaseUrl);
+}
+
+const useSsl = shouldUsePgSsl(env.DATABASE_URL, env.NODE_ENV);
+
 export const pool = new Pool({
   connectionString: env.DATABASE_URL,
-  max: 20,
+  ...(useSsl ? { ssl: { rejectUnauthorized: false } } : {}),
+  max: env.IS_VERCEL ? 5 : 20,
   idleTimeoutMillis: 30_000,
-  connectionTimeoutMillis: 5_000,
+  connectionTimeoutMillis: 10_000,
 });
 
 pool.on('error', (err) => {

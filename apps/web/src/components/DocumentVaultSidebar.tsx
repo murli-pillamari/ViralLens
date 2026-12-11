@@ -1,6 +1,7 @@
 'use client';
 
 import {
+  CLOUD_MAX_FILE_SIZE_BYTES,
   DocumentDetailDto,
   MAX_FILE_SIZE_BYTES,
   SUPPORTED_EXTENSIONS,
@@ -70,6 +71,14 @@ export function DocumentVaultSidebar({
   const [expandedHistoryIds, setExpandedHistoryIds] = useState<Record<string, boolean>>({});
   const [localError, setLocalError] = useState<string | null>(null);
 
+  const isCloudUploadLimited =
+    process.env.NEXT_PUBLIC_MAX_UPLOAD_MB === '4' ||
+    Boolean(process.env.NEXT_PUBLIC_VERCEL_ENV);
+  const effectiveMaxBytes = isCloudUploadLimited
+    ? CLOUD_MAX_FILE_SIZE_BYTES
+    : MAX_FILE_SIZE_BYTES;
+  const effectiveMaxLabel = isCloudUploadLimited ? '4 MB' : '25 MB';
+
   function validateAndDispatch(file: File | undefined, replaceDocumentId?: string) {
     setLocalError(null);
     if (!file) return;
@@ -80,8 +89,12 @@ export function DocumentVaultSidebar({
       setLocalError('Unsupported file type. Upload .pdf, .docx, .txt, or .md files.');
       return;
     }
-    if (file.size > MAX_FILE_SIZE_BYTES) {
-      setLocalError('File exceeds the 25 MB upload limit.');
+    if (file.size > effectiveMaxBytes) {
+      setLocalError(
+        isCloudUploadLimited
+          ? 'Maximum upload size in cloud demo is 4 MB'
+          : 'File exceeds the 25 MB upload limit.'
+      );
       return;
     }
 
@@ -212,7 +225,9 @@ export function DocumentVaultSidebar({
               <p className="text-xs font-semibold text-slate-800">
                 Drop file or click to upload
               </p>
-              <p className="text-[11px] text-slate-500">PDF, DOCX, TXT, MD · Max 25 MB</p>
+              <p className="text-[11px] text-slate-500">
+                PDF, DOCX, TXT, MD · Max {effectiveMaxLabel}
+              </p>
             </div>
           )}
         </div>

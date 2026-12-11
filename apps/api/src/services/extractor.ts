@@ -131,7 +131,9 @@ export async function stageUploadedFile(
 ): Promise<StagedUploadFile> {
   const { extension, canonicalMimeType } = detectExtensionAndValidate(originalFilename, buffer);
   const sanitized = sanitizeFilename(originalFilename);
-  const userDir = assertSafeStoragePath(path.join(resolveStorageRoot(), userId));
+  const storageRoot = resolveStorageRoot();
+  await fs.mkdir(storageRoot, { recursive: true });
+  const userDir = assertSafeStoragePath(path.join(storageRoot, userId));
   await fs.mkdir(userDir, { recursive: true });
 
   const fileName = `${randomUUID()}-${sanitized}`;

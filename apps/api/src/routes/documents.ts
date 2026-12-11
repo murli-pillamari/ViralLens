@@ -1,4 +1,5 @@
 import {
+  CLOUD_MAX_FILE_SIZE_BYTES,
   DeleteDocumentResponse,
   GetDocumentResponse,
   ListDocumentsQuerySchema,
@@ -10,6 +11,7 @@ import {
 import { NextFunction, Request, Response, Router } from 'express';
 import multer, { MulterError } from 'multer';
 import { z } from 'zod';
+import { env } from '../config/env';
 import { getAuthenticatedUserId, requireAuth } from '../middleware/auth';
 import {
   deleteUserDocument,
@@ -19,10 +21,19 @@ import {
 } from '../services/documentService';
 import { AppError } from '../utils/errors';
 
+const isCloudUploadLimited =
+  env.IS_VERCEL || env.MAX_UPLOAD_MB === 4 || env.NEXT_PUBLIC_MAX_UPLOAD_MB === 4;
+
+const effectiveMaxFileBytes = env.MAX_UPLOAD_MB
+  ? env.MAX_UPLOAD_MB * 1024 * 1024
+  : isCloudUploadLimited
+    ? CLOUD_MAX_FILE_SIZE_BYTES
+    : MAX_FILE_SIZE_BYTES;
+
 const uploadMiddleware = multer({
   storage: multer.memoryStorage(),
   limits: {
-    fileSize: MAX_FILE_SIZE_BYTES,
+    fileSize: effectiveMaxFileBytes,
     files: 1,
   },
 });
@@ -44,13 +55,10 @@ function handleMulterUpload(req: Request, res: Response, next: NextFunction): vo
     }
     if (err instanceof MulterError) {
       if (err.code === 'LIMIT_FILE_SIZE') {
-        next(
-          new AppError(
-            413,
-            'PAYLOAD_TOO_LARGE',
-            `File size exceeds maximum limit of ${MAX_FILE_SIZE_BYTES / (1024 * 1024)} MB`
-          )
-        );
+        const message = isCloudUploadLimited
+          ? 'Maximum upload size in cloud demo is 4 MB'
+          : `File size exceeds maximum limit of ${Math.round(effectiveMaxFileBytes / (1024 * 1024))} MB`;
+        next(new AppError(413, 'PAYLOAD_TOO_LARGE', message));
         return;
       }
       next(new AppError(400, 'VALIDATION_ERROR', err.message));

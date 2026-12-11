@@ -4,6 +4,7 @@ export const GEMINI_CHAT_MODEL = 'gemini-3.8-flash' as const;
 export const GEMINI_CHAT_FALLBACK_MODEL = 'gemini-3.5-flash' as const;
 
 export const MAX_FILE_SIZE_BYTES = 25 * 1024 * 1024; // 25 MB
+export const CLOUD_MAX_FILE_SIZE_BYTES = 4 * 1024 * 1024; // 4 MB (Vercel 4.5 MB body limit guard)
 
 export const SUPPORTED_MIME_TYPES = [
   'application/pdf',

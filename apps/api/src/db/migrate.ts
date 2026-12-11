@@ -1,6 +1,18 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
-import { pool } from './pool';
+import { Pool } from 'pg';
+import { env } from '../config/env';
+import { shouldUsePgSsl } from './pool';
+
+function createMigrationPool(): Pool {
+  const useSsl = shouldUsePgSsl(env.DATABASE_URL, env.NODE_ENV);
+  return new Pool({
+    connectionString: env.DATABASE_URL,
+    ...(useSsl ? { ssl: { rejectUnauthorized: false } } : {}),
+    max: 2,
+    connectionTimeoutMillis: 10_000,
+  });
+}
 
 export async function runMigrations(): Promise<void> {
   const migrationsDir = path.resolve(__dirname, 'migrations');
@@ -8,7 +20,8 @@ export async function runMigrations(): Promise<void> {
     .filter((f) => f.endsWith('.sql'))
     .sort();
 
-  const client = await pool.connect();
+  const migrationPool = createMigrationPool();
+  const client = await migrationPool.connect();
   try {
     await client.query(`
       CREATE TABLE IF NOT EXISTS schema_migrations (
@@ -44,19 +57,18 @@ export async function runMigrations(): Promise<void> {
     }
   } finally {
     client.release();
+    await migrationPool.end();
   }
 }
 
 if (require.main === module) {
   runMigrations()
-    .then(async () => {
+    .then(() => {
       console.log('[db:migrate] All migrations up to date.');
-      await pool.end();
       process.exit(0);
     })
-    .catch(async (err: unknown) => {
+    .catch((err: unknown) => {
       console.error('[db:migrate] Migration failed:', err);
-      await pool.end();
       process.exit(1);
     });
 }

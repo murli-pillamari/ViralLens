@@ -1,22 +1,23 @@
 import fs from 'node:fs';
-import path from 'node:path';
+import { Application } from 'express';
 import { createApp } from './app';
 import { env } from './config/env';
 import { pool } from './db/pool';
+import { resolveStorageRoot } from './services/extractor';
 
 function ensureStorageDir(): void {
-  const resolved = path.resolve(process.cwd(), env.STORAGE_DIR);
-  fs.mkdirSync(resolved, { recursive: true });
+  fs.mkdirSync(resolveStorageRoot(), { recursive: true });
 }
 
-function start(): void {
+function startServer(expressApp: Application): void {
   ensureStorageDir();
   if (!env.GEMINI_API_KEY.trim()) {
-    console.warn('[api] GEMINI_API_KEY is not set; LLM/embedding endpoints will reject requests until configured.');
+    console.warn(
+      '[api] GEMINI_API_KEY is not set; LLM/embedding endpoints will reject requests until configured.'
+    );
   }
 
-  const app = createApp();
-  const server = app.listen(env.PORT, () => {
+  const server = expressApp.listen(env.PORT, () => {
     console.log(`[api] ViralLens API listening on http://localhost:${env.PORT}`);
   });
 
@@ -36,4 +37,10 @@ function start(): void {
   });
 }
 
-start();
+const app = createApp();
+
+if (!process.env['VERCEL']) {
+  startServer(app);
+}
+
+export default app;
