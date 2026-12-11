@@ -117,6 +117,7 @@ All standard commands must work from the repository root via npm workspaces:
 - `npm run lint` — Runs ESLint across all workspaces.
 - `npm test` — Runs unit and integration tests across workspaces.
 - `npm run db:migrate` — Applies SQL migrations in `apps/api/src/db/migrations/` to PostgreSQL.
+- `npm run verify:e2e` — Runs the automated end-to-end verification suite (`apps/api/scripts/e2e-verify.ts`) against the running API and PostgreSQL database.
 
 ---
 

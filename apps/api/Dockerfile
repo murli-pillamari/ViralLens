@@ -30,5 +30,6 @@ COPY --from=builder /app/apps/api/src/db/migrations ./apps/api/dist/db/migration
 
 RUN mkdir -p /app/apps/api/uploads
 
+WORKDIR /app/apps/api
 EXPOSE 4000
-CMD ["sh", "-c", "node apps/api/dist/db/migrate.js && node apps/api/dist/index.js"]
+CMD ["sh", "-c", "node dist/db/migrate.js && node dist/index.js"]

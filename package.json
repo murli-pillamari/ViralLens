@@ -11,7 +11,8 @@
     "build": "npm run build -w packages/shared && npm run build -w apps/api && npm run build -w apps/web",
     "typecheck": "npm run build -w packages/shared && npm run typecheck -w packages/shared && npm run typecheck -w apps/api && npm run typecheck -w apps/web",
     "lint": "npm run lint --workspaces --if-present",
-    "db:migrate": "npm run build -w packages/shared && npm run db:migrate -w apps/api"
+    "db:migrate": "npm run build -w packages/shared && npm run db:migrate -w apps/api",
+    "verify:e2e": "npm run build -w packages/shared && npm run verify:e2e -w apps/api"
   },
   "devDependencies": {
     "concurrently": "^9.1.2",

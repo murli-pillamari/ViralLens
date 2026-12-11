@@ -38,7 +38,7 @@ services:
       NODE_ENV: ${NODE_ENV:-development}
     volumes:
       - api_uploads:/app/apps/api/uploads
-    command: sh -c "node apps/api/dist/db/migrate.js && node apps/api/dist/index.js"
+    command: sh -c "node dist/db/migrate.js && node dist/index.js"
 
   web:
     build:
@@ -54,7 +54,7 @@ services:
       - "3000:3000"
     environment:
       NEXT_PUBLIC_API_URL: ${NEXT_PUBLIC_API_URL:-http://localhost:4000}
-      NODE_ENV: ${NODE_ENV:-production}
+      NODE_ENV: production
 
 volumes:
   pgdata:
