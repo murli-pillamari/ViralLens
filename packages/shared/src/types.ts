@@ -53,6 +53,8 @@ export interface DocumentVersionSummaryDto {
   mimeType: string;
   fileSizeBytes: number;
   pageCount: number;
+  docType?: string | undefined;
+  summaryBullets?: string[] | undefined;
   summary: string | null;
   keyTopics: string[];
   suggestedQuestions: string[];
@@ -81,7 +83,7 @@ export interface UploadDocumentResponse {
 }
 
 export interface ListDocumentsResponse {
-  documents: DocumentListItemDto[];
+  documents: DocumentDetailDto[];
   total: number;
   limit: number;
   offset: number;
