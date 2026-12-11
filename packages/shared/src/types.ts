@@ -101,14 +101,18 @@ export interface DeleteDocumentResponse {
 }
 
 export interface CitationDto {
+  sourceTag: string;
   documentId: string;
+  versionId: string;
   documentVersionId: string;
+  filename: string;
   documentTitle: string;
   versionNumber: number;
   chunkId: string;
   pageStart: number;
   pageEnd: number;
   sectionPath: string | null;
+  quote: string;
   verbatimSnippet: string;
   similarityScore: number;
   documentDeleted?: boolean | undefined;
@@ -119,6 +123,7 @@ export interface ChatMessageDto {
   sessionId: string;
   role: 'user' | 'assistant';
   content: string;
+  answered: boolean | null;
   grounded: boolean | null;
   refusalReason: string | null;
   citations: CitationDto[];
@@ -134,8 +139,25 @@ export interface ChatSessionSummaryDto {
 
 export interface ChatResponse {
   sessionId: string;
+  session: ChatSessionSummaryDto;
+  answered: boolean;
+  answerMarkdown: string;
+  citations: CitationDto[];
   userMessage: ChatMessageDto;
   assistantMessage: ChatMessageDto;
+}
+
+export interface ListChatSessionsResponse {
+  sessions: ChatSessionSummaryDto[];
+}
+
+export interface CreateChatSessionResponse {
+  session: ChatSessionSummaryDto;
+}
+
+export interface GetSessionMessagesResponse {
+  session: ChatSessionSummaryDto;
+  messages: ChatMessageDto[];
 }
 
 export interface GetChatHistoryResponse {

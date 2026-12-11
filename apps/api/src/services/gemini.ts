@@ -1,14 +1,52 @@
 import { GoogleGenAI, Type } from '@google/genai';
-import { EMBEDDING_DIMENSIONS, GEMINI_EMBEDDING_MODEL } from '@virallens/shared';
+import {
+  EMBEDDING_DIMENSIONS,
+  GEMINI_CHAT_FALLBACK_MODEL,
+  GEMINI_CHAT_MODEL,
+  GEMINI_EMBEDDING_MODEL,
+} from '@virallens/shared';
 import { z } from 'zod';
 import { requireGeminiApiKey } from '../config/env';
 import { AppError } from '../utils/errors';
 
 const DISCOVERY_MODEL = 'gemini-3.5-flash-lite';
 const VISION_FAST_MODEL = 'gemini-3.5-flash-lite';
-const VISION_COMPLEX_MODEL = 'gemini-3.8-flash';
+const VISION_COMPLEX_MODEL = GEMINI_CHAT_MODEL;
+const RAG_CHAT_MODEL = GEMINI_CHAT_MODEL;
 const EMBEDDING_BATCH_SIZE = 50;
 const RETRY_DELAYS_MS = [2000, 4000, 8000] as const;
+
+export interface GroundedSourceBlock {
+  sourceTag: string;
+  documentId: string;
+  versionId: string;
+  filename: string;
+  versionNumber: number;
+  pageStart: number;
+  pageEnd: number;
+  sectionPath: string | null;
+  content: string;
+}
+
+export interface GroundedLlmRawResponse {
+  answered: boolean;
+  answerMarkdown: string;
+  citations: Array<{
+    sourceTag: string;
+    quote: string;
+  }>;
+}
+
+const GroundedLlmResponseSchema = z.object({
+  answered: z.boolean(),
+  answerMarkdown: z.string().trim().min(1),
+  citations: z.array(
+    z.object({
+      sourceTag: z.string().trim().min(1),
+      quote: z.string().trim().min(1).max(600),
+    })
+  ),
+});
 
 export interface DocumentDiscoveryResult {
   docType: string;
@@ -31,7 +69,10 @@ function getGeminiClient(): GoogleGenAI {
   if (cachedClient && cachedClient.apiKey === apiKey) {
     return cachedClient.client;
   }
-  const client = new GoogleGenAI({ apiKey });
+  const client = new GoogleGenAI({
+    apiKey,
+    httpOptions: { timeout: 20_000 },
+  });
   cachedClient = { apiKey, client };
   return client;
 }
@@ -44,10 +85,13 @@ function getHttpStatusFromError(err: unknown): number | null {
     if ('statusCode' in err && typeof (err as { statusCode?: unknown }).statusCode === 'number') {
       return (err as { statusCode: number }).statusCode;
     }
+    if ('name' in err && (err as { name?: unknown }).name === 'AbortError') {
+      return 503;
+    }
   }
   if (err instanceof Error) {
     if (/\b429\b|RESOURCE_EXHAUSTED/i.test(err.message)) return 429;
-    if (/\b503\b|UNAVAILABLE/i.test(err.message)) return 503;
+    if (/\b503\b|UNAVAILABLE|timeout|aborted/i.test(err.message)) return 503;
   }
   return null;
 }
@@ -303,34 +347,187 @@ export async function transcribePdfWithGemini(
     promptLines.push(`Focus carefully on preserving multi-column layout and numeric tables (${options.pageHint}).`);
   }
 
-  const response = await withGeminiRetry(`transcribePdfWithGemini(${model})`, () =>
-    ai.models.generateContent({
-      model,
-      contents: [
-        {
-          role: 'user',
-          parts: [
+  const response = await (async () => {
+    try {
+      return await withGeminiRetry(`transcribePdfWithGemini(${model})`, () =>
+        ai.models.generateContent({
+          model,
+          contents: [
             {
-              inlineData: {
-                mimeType: 'application/pdf',
-                data: base64Pdf,
-              },
-            },
-            {
-              text: promptLines.join('\n'),
+              role: 'user',
+              parts: [
+                {
+                  inlineData: {
+                    mimeType: 'application/pdf',
+                    data: base64Pdf,
+                  },
+                },
+                {
+                  text: promptLines.join('\n'),
+                },
+              ],
             },
           ],
-        },
-      ],
-      config: {
-        temperature: 0,
-      },
-    })
-  );
+          config: {
+            temperature: 0,
+          },
+        })
+      );
+    } catch (err) {
+      if (
+        options.complexTables &&
+        err instanceof AppError &&
+        (err.statusCode === 502 || err.statusCode === 429)
+      ) {
+        console.warn(
+          `[gemini] ${model} unavailable for PDF transcription; falling back to ${GEMINI_CHAT_FALLBACK_MODEL}`
+        );
+        return await withGeminiRetry(
+          `transcribePdfWithGemini(${GEMINI_CHAT_FALLBACK_MODEL})`,
+          () =>
+            ai.models.generateContent({
+              model: GEMINI_CHAT_FALLBACK_MODEL,
+              contents: [
+                {
+                  role: 'user',
+                  parts: [
+                    {
+                      inlineData: {
+                        mimeType: 'application/pdf',
+                        data: base64Pdf,
+                      },
+                    },
+                    {
+                      text: promptLines.join('\n'),
+                    },
+                  ],
+                },
+              ],
+              config: {
+                temperature: 0,
+              },
+            })
+        );
+      }
+      throw err;
+    }
+  })();
 
   const text = response.text?.trim();
   if (!text) {
     throw new AppError(422, 'EXTRACTION_FAILED', 'Gemini PDF transcription returned empty output');
   }
   return text;
+}
+
+export async function generateGroundedAnswer(
+  question: string,
+  sources: GroundedSourceBlock[]
+): Promise<GroundedLlmRawResponse> {
+  const ai = getGeminiClient();
+
+  const formattedSources = sources
+    .map((s) =>
+      [
+        `${s.sourceTag}`,
+        `documentId: ${s.documentId}`,
+        `versionId: ${s.versionId}`,
+        `filename: ${s.filename} (v${s.versionNumber})`,
+        `pages: ${s.pageStart === s.pageEnd ? String(s.pageStart) : `${s.pageStart}-${s.pageEnd}`}`,
+        `section: ${s.sectionPath ?? 'N/A'}`,
+        `content:`,
+        s.content,
+      ].join('\n')
+    )
+    .join('\n\n---\n\n');
+
+  const systemInstruction = [
+    'You are a strict closed-world document Q&A assistant.',
+    'RULES:',
+    '1. Answer ONLY using facts explicitly present in the provided [SRC-N] source blocks below. NEVER use outside knowledge, prior training data, assumptions, or extrapolation.',
+    '2. Include inline citation tags like [SRC-1] or [SRC-2] immediately after every factual claim in answerMarkdown.',
+    '3. For every citation in the citations array, provide the exact sourceTag (e.g. "[SRC-1]") and a verbatim quote copied directly from that source block.',
+    '4. If the provided sources do NOT contain enough explicit evidence to answer the question accurately, you MUST set answered to false, set answerMarkdown to "I couldn\'t find an answer to that in your active documents.", and set citations to [].',
+    '5. Never fabricate source tags, numbers, dates, or quotes.',
+  ].join('\n');
+
+  const runChatModel = (modelName: string) =>
+    withGeminiRetry(`generateGroundedAnswer(${modelName})`, () =>
+      ai.models.generateContent({
+        model: modelName,
+        contents: [
+          {
+            role: 'user',
+            parts: [
+              {
+                text: [
+                  '--- RETRIEVED ACTIVE SOURCES ---',
+                  formattedSources,
+                  '',
+                  '--- USER QUESTION ---',
+                  question,
+                ].join('\n'),
+              },
+            ],
+          },
+        ],
+        config: {
+          systemInstruction,
+          temperature: 0.1,
+          responseMimeType: 'application/json',
+          responseSchema: {
+            type: Type.OBJECT,
+            properties: {
+              answered: { type: Type.BOOLEAN },
+              answerMarkdown: { type: Type.STRING },
+              citations: {
+                type: Type.ARRAY,
+                items: {
+                  type: Type.OBJECT,
+                  properties: {
+                    sourceTag: { type: Type.STRING },
+                    quote: { type: Type.STRING },
+                  },
+                  required: ['sourceTag', 'quote'],
+                },
+              },
+            },
+            required: ['answered', 'answerMarkdown', 'citations'],
+          },
+        },
+      })
+    );
+
+  let response: Awaited<ReturnType<typeof runChatModel>>;
+  try {
+    response = await runChatModel(RAG_CHAT_MODEL);
+  } catch (err) {
+    if (err instanceof AppError && (err.statusCode === 502 || err.statusCode === 429)) {
+      console.warn(
+        `[gemini] ${RAG_CHAT_MODEL} unavailable after retries; falling back to ${GEMINI_CHAT_FALLBACK_MODEL}`
+      );
+      response = await runChatModel(GEMINI_CHAT_FALLBACK_MODEL);
+    } else {
+      throw err;
+    }
+  }
+
+  const rawText = response.text?.trim();
+  if (!rawText) {
+    throw new AppError(502, 'UPSTREAM_LLM_ERROR', 'Gemini returned an empty chat response');
+  }
+
+  let parsedJson: unknown;
+  try {
+    parsedJson = JSON.parse(rawText);
+  } catch {
+    throw new AppError(502, 'UPSTREAM_LLM_ERROR', 'Gemini chat response was not valid JSON');
+  }
+
+  const validated = GroundedLlmResponseSchema.safeParse(parsedJson);
+  if (!validated.success) {
+    throw new AppError(502, 'UPSTREAM_LLM_ERROR', 'Gemini chat response failed schema validation');
+  }
+
+  return validated.data;
 }

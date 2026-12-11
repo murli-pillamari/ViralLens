@@ -1,6 +1,7 @@
 export const EMBEDDING_DIMENSIONS = 768 as const;
 export const GEMINI_EMBEDDING_MODEL = 'gemini-embedding-001' as const;
-export const GEMINI_CHAT_MODEL = 'gemini-2.5-flash' as const;
+export const GEMINI_CHAT_MODEL = 'gemini-3.8-flash' as const;
+export const GEMINI_CHAT_FALLBACK_MODEL = 'gemini-3.5-flash' as const;
 
 export const MAX_FILE_SIZE_BYTES = 25 * 1024 * 1024; // 25 MB
 

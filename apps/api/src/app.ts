@@ -5,6 +5,7 @@ import { env } from './config/env';
 import { query } from './db/pool';
 import { requestIdMiddleware } from './middleware/requestId';
 import { authRouter } from './routes/auth';
+import { chatRouter } from './routes/chat';
 import { documentsRouter } from './routes/documents';
 import { AppError, errorHandler } from './utils/errors';
 
@@ -33,6 +34,7 @@ export function createApp(): express.Application {
 
   app.use('/api/auth', authRouter);
   app.use('/api/documents', documentsRouter);
+  app.use('/api/chat', chatRouter);
 
   app.use((_req, _res, next) => {
     next(new AppError(404, 'NOT_FOUND', 'Endpoint not found'));

@@ -50,3 +50,9 @@ export const GetChatHistoryQuerySchema = z.object({
 });
 
 export type GetChatHistoryQuery = z.infer<typeof GetChatHistoryQuerySchema>;
+
+export const CreateChatSessionSchema = z.object({
+  title: z.string().trim().min(1).max(120).optional(),
+});
+
+export type CreateChatSessionRequest = z.infer<typeof CreateChatSessionSchema>;

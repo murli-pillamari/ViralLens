@@ -1,5 +1,7 @@
+import fs from 'node:fs/promises';
 import path from 'node:path';
 import {
+  DeleteDocumentResponse,
   DocumentDetailDto,
   DocumentProcessingStatus,
   DocumentVersionSummaryDto,
@@ -11,7 +13,12 @@ import {
 import { pool, query } from '../db/pool';
 import { AppError } from '../utils/errors';
 import { ChunkDraft, chunkExtractedMarkdown } from './chunker';
-import { extractDocumentMarkdown, removeFileSafely, stageUploadedFile } from './extractor';
+import {
+  assertSafeStoragePath,
+  extractDocumentMarkdown,
+  removeFileSafely,
+  stageUploadedFile,
+} from './extractor';
 import { DocumentDiscoveryResult, embedDocumentChunks, generateDocumentDiscovery } from './gemini';
 
 interface DocumentRow {
@@ -481,5 +488,119 @@ export async function getUserDocumentDetail(
     versions,
     createdAt: doc.created_at.toISOString(),
     updatedAt: doc.updated_at.toISOString(),
+  };
+}
+
+function isEnoentError(err: unknown): boolean {
+  return (
+    typeof err === 'object' &&
+    err !== null &&
+    'code' in err &&
+    (err as { code?: unknown }).code === 'ENOENT'
+  );
+}
+
+export async function deleteUserDocument(
+  userId: string,
+  documentId: string
+): Promise<DeleteDocumentResponse> {
+  const client = await pool.connect();
+  let storagePaths: string[] = [];
+  let versionsDeleted = 0;
+  let chunksDeleted = 0;
+
+  try {
+    await client.query('BEGIN');
+
+    const docRes = await client.query<{ id: string }>(
+      `SELECT id
+       FROM documents
+       WHERE id = $1 AND user_id = $2
+       FOR UPDATE`,
+      [documentId, userId]
+    );
+    if (!docRes.rows[0]) {
+      throw new AppError(404, 'NOT_FOUND', 'Document not found');
+    }
+
+    const pathsRes = await client.query<{ storage_path: string }>(
+      `SELECT storage_path
+       FROM document_versions
+       WHERE document_id = $1 AND user_id = $2`,
+      [documentId, userId]
+    );
+    storagePaths = pathsRes.rows.map((r) => r.storage_path);
+
+    const chunksRes = await client.query(
+      `DELETE FROM document_chunks
+       WHERE document_id = $1 AND user_id = $2`,
+      [documentId, userId]
+    );
+    chunksDeleted = chunksRes.rowCount ?? 0;
+
+    const versionsRes = await client.query(
+      `DELETE FROM document_versions
+       WHERE document_id = $1 AND user_id = $2`,
+      [documentId, userId]
+    );
+    versionsDeleted = versionsRes.rowCount ?? 0;
+
+    await client.query(
+      `DELETE FROM documents
+       WHERE id = $1 AND user_id = $2`,
+      [documentId, userId]
+    );
+
+    // Scrub deleted document snippets from historical chat citations owned by this user
+    await client.query(
+      `UPDATE chat_messages
+       SET citations = (
+         SELECT COALESCE(
+           jsonb_agg(
+             CASE
+               WHEN elem->>'documentId' = $1 THEN
+                 elem || jsonb_build_object(
+                   'documentDeleted', true,
+                   'quote', '[Document deleted]',
+                   'verbatimSnippet', '[Document deleted]'
+                 )
+               ELSE elem
+             END
+           ),
+           '[]'::jsonb
+         )
+         FROM jsonb_array_elements(citations) AS elem
+       )
+       WHERE user_id = $2
+         AND citations @> $3::jsonb`,
+      [documentId, userId, JSON.stringify([{ documentId }])]
+    );
+
+    await client.query('COMMIT');
+  } catch (err) {
+    await client.query('ROLLBACK');
+    throw err;
+  } finally {
+    client.release();
+  }
+
+  let filesRemoved = 0;
+  for (const filePath of storagePaths) {
+    try {
+      const safePath = assertSafeStoragePath(filePath);
+      await fs.unlink(safePath);
+      filesRemoved++;
+    } catch (err) {
+      if (!isEnoentError(err)) {
+        console.warn(`[storage] Failed to delete file ${filePath}:`, err);
+      }
+    }
+  }
+
+  return {
+    deletedDocumentId: documentId,
+    versionsDeleted,
+    chunksDeleted,
+    filesRemoved,
   };
 }

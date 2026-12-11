@@ -1,4 +1,5 @@
 import {
+  DeleteDocumentResponse,
   GetDocumentResponse,
   ListDocumentsQuerySchema,
   ListDocumentsResponse,
@@ -11,6 +12,7 @@ import multer, { MulterError } from 'multer';
 import { z } from 'zod';
 import { getAuthenticatedUserId, requireAuth } from '../middleware/auth';
 import {
+  deleteUserDocument,
   getUserDocumentDetail,
   listUserDocuments,
   uploadAndIngestDocument,
@@ -112,6 +114,20 @@ documentsRouter.get(
       const documentId = UuidSchema.parse(req.params['id']);
       const document = await getUserDocumentDetail(userId, documentId);
       res.status(200).json({ document });
+    } catch (err) {
+      next(err);
+    }
+  }
+);
+
+documentsRouter.delete(
+  '/:id',
+  async (req: Request, res: Response<DeleteDocumentResponse>, next: NextFunction) => {
+    try {
+      const userId = getAuthenticatedUserId(req);
+      const documentId = UuidSchema.parse(req.params['id']);
+      const result = await deleteUserDocument(userId, documentId);
+      res.status(200).json(result);
     } catch (err) {
       next(err);
     }
